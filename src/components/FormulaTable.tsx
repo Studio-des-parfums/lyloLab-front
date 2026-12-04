@@ -11,30 +11,38 @@ const STATUS_ICON: Record<ComplianceLevel, string> = {
   violation: '⛔',
 }
 
-const formatMl = (value: number) => Number(value.toFixed(2)).toString()
+const formatValue = (value: number, decimals: number) =>
+  Number(value.toFixed(decimals)).toString()
 
-function MlInput({
+function QuantityInput({
   value,
+  unit,
+  label,
+  decimals,
   disabled,
   onCommit,
 }: {
   value: number
+  unit: string
+  label: string
+  decimals: number
   disabled: boolean
-  onCommit: (ml: number) => void
+  onCommit: (value: number) => void
 }) {
-  const [draft, setDraft] = useState(() => formatMl(value))
+  const format = (v: number) => formatValue(v, decimals)
+  const [draft, setDraft] = useState(() => format(value))
   const [lastValue, setLastValue] = useState(value)
   const skipBlurCommit = useRef(false)
 
   if (value !== lastValue) {
     setLastValue(value)
-    setDraft(formatMl(value))
+    setDraft(format(value))
   }
 
   function commit() {
     const parsed = Number(draft.replace(',', '.'))
     if (!Number.isFinite(parsed)) {
-      setDraft(formatMl(value))
+      setDraft(format(value))
       return
     }
     onCommit(parsed)
@@ -42,7 +50,7 @@ function MlInput({
 
   function blurWithoutCommit() {
     skipBlurCommit.current = true
-    setDraft(formatMl(value))
+    setDraft(format(value))
   }
 
   return (
@@ -52,7 +60,7 @@ function MlInput({
         inputMode="decimal"
         value={draft}
         disabled={disabled}
-        aria-label="Quantité en ml"
+        aria-label={label}
         onFocus={(e) => e.currentTarget.select()}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => {
@@ -74,7 +82,7 @@ function MlInput({
           }
         }}
       />
-      <span className="formula-ml-unit">ml</span>
+      <span className="formula-ml-unit">{unit}</span>
     </span>
   )
 }
@@ -95,8 +103,13 @@ export default function FormulaTable() {
   const shares = applyManualMl(computedShares, manualMl, totalVolumeMl)
 
   const total = shares.reduce((sum, s) => sum + s.percent, 0)
-  const totalMl = shares.reduce((sum, s) => sum + (s.percent / 100) * totalVolumeMl, 0)
   const compliance = evaluateFormulaCompliance(shares)
+
+  // Les quantités sont saisies en % ou en ‰ (parties sur 1000) ; l'état interne
+  // reste en ml, proportionnel au volume total.
+  function setPercent(index: number, percent: number) {
+    setMl(index, (percent / 100) * totalVolumeMl)
+  }
 
   function setMl(index: number, raw: number) {
     if (totalVolumeMl <= 0) return
@@ -154,7 +167,7 @@ export default function FormulaTable() {
         <>
           {manualMl && !isLocked && (
             <p className="formula-table-hint">
-              Répartition manuelle : les quantités en ml sont éditables, le reste de la
+              Répartition manuelle : les quantités (% ou ‰) sont éditables, le reste de la
               formule se rééquilibre. Entrée pour valider.
             </p>
           )}
@@ -198,23 +211,34 @@ export default function FormulaTable() {
               <tr>
                 <th>Matière première</th>
                 <th>%</th>
-                <th>ml</th>
+                <th>‰</th>
                 <th>Conformité</th>
               </tr>
             </thead>
             <tbody>
               {compliance.materials.map(({ share, level, messages }, index) => {
-                const ml = (share.percent / 100) * totalVolumeMl
                 const banned = share.ifraLimitPercent === 0
                 return (
                   <tr key={share.material.id} className={`formula-row-${level}`}>
                     <td>{share.material.name}</td>
-                    <td>{share.percent.toFixed(1)}</td>
                     <td>
-                      <MlInput
-                        value={ml}
+                      <QuantityInput
+                        value={share.percent}
+                        unit="%"
+                        label="Quantité en %"
+                        decimals={2}
                         disabled={banned || isLocked}
-                        onCommit={(next) => setMl(index, next)}
+                        onCommit={(next) => setPercent(index, next)}
+                      />
+                    </td>
+                    <td>
+                      <QuantityInput
+                        value={share.percent * 10}
+                        unit="‰"
+                        label="Quantité en parties pour 1000"
+                        decimals={1}
+                        disabled={banned || isLocked}
+                        onCommit={(next) => setPercent(index, next / 10)}
                       />
                     </td>
                     <td>
@@ -233,7 +257,7 @@ export default function FormulaTable() {
               <tr>
                 <td>Total</td>
                 <td>{total.toFixed(1)}</td>
-                <td>{totalMl.toFixed(2)}</td>
+                <td>{(total * 10).toFixed(0)}</td>
                 <td></td>
               </tr>
             </tfoot>
