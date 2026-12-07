@@ -34,6 +34,12 @@ const WARM_IDLE_MS = 15_000
  */
 const READY_TIMEOUT_MS = 2_500
 
+/**
+ * Peak RMS below which the recording is taken as silence and not sent: the
+ * transcription model, given nothing to hear, recites its prompt instead.
+ */
+const SILENCE_RMS = 0.02
+
 export const voiceInputSupported =
   typeof navigator !== 'undefined' &&
   !!navigator.mediaDevices?.getUserMedia &&
@@ -206,9 +212,12 @@ export function useVoiceRecorder(
     const chunks: Blob[] = []
     recorder.ondataavailable = (e) => e.data.size > 0 && chunks.push(e.data)
 
+    let peakRms = 0
     recorder.onstart = () => {
       const tick = () => {
-        setLevel(Math.min(1, readLevel().rms * 4))
+        const { rms } = readLevel()
+        peakRms = Math.max(peakRms, rms)
+        setLevel(Math.min(1, rms * 4))
         frameRef.current = requestAnimationFrame(tick)
       }
       tick()
@@ -237,6 +246,11 @@ export function useVoiceRecorder(
       }
       if (cancelledRef.current || audio.size === 0) {
         setPhase('idle')
+        return
+      }
+      if (peakRms < SILENCE_RMS) {
+        setPhase('idle')
+        onError('Aucune voix détectée. Vérifiez le micro et parlez plus près.')
         return
       }
       setPhase('transcribing')
